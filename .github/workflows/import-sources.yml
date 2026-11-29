@@ -1,0 +1,43 @@
+name: Import project sources
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Restore the uploaded project once
+        shell: bash
+        run: |
+          if [ -f .source-imported ]; then
+            echo "Sources have already been imported."
+            exit 0
+          fi
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, shutil, stat, zipfile
+          root = Path.cwd().resolve()
+          archive = root / 'banochka-doma-updated.zip'
+          with zipfile.ZipFile(archive) as source:
+              for entry in source.infolist():
+                  relative = Path(entry.filename)
+                  target = (root / relative).resolve()
+                  if relative.is_absolute() or not target.is_relative_to(root) or relative.parts[0] in {'.git', '.github'}:
+                      raise RuntimeError('Unsafe archive path')
+                  if stat.S_ISLNK(entry.external_attr >> 16):
+                      raise RuntimeError('Symlinks are not allowed')
+                  if entry.is_dir():
+                      target.mkdir(parents=True, exist_ok=True)
+                  else:
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      with source.open(entry) as incoming, target.open('wb') as output:
+                          shutil.copyfileobj(incoming, output)
+          (root / '.source-imported').write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + '\n')
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "Import complete project sources from prepared archive"
+          git push
